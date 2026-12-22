@@ -181,12 +181,14 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;heigh
         <button data-cut="8">Lento<br><span class="mut">8 tiempos</span></button>
         <button data-cut="var">Variado</button>
       </div>
-      <h3 style="margin-top:14px">Transición</h3>
+      <div style="display:none">
       <div class="seg" id="segTr">
         <button data-tr="mezcla" class="on">Mezcla</button><button data-tr="corte">Corte</button><button data-tr="flash">Flash</button><button data-tr="zoom">Zoom</button><button data-tr="fundido">Fundido</button><button data-tr="deslizar">Deslizar</button><button data-tr="glitch">Glitch</button>
       </div>
       <div class="row"><span class="mut">Velocidad</span><input type="range" id="rDur" min="0.15" max="0.8" step="0.05" value="0.35"><span class="mut" id="durTxt">0,35 s</span></div>
-      <div class="row"><label class="row grow" style="gap:8px"><input type="checkbox" id="cPulse" checked> <span>Golpe al ritmo (zoom suave en cada tiempo)</span></label></div>
+      </div>
+      <p class="mut" style="margin-top:10px">Cortes limpios, sin transiciones.</p>
+      <div class="row"><label class="row grow" style="gap:8px"><input type="checkbox" id="cPulse"> <span>Golpe al ritmo (zoom suave en cada tiempo)</span></label></div>
     </div>
     <div class="card">
       <h3>Texto en pantalla (opcional)</h3>
@@ -224,7 +226,7 @@ function seekTo(v,t){return new Promise(r=>{if(Math.abs(v.currentTime-t)<0.01&&v
 const COLORS=['#ff2a3d','#ffd02a','#2ab8ff','#2aff8a','#ff7a2a','#b07cff','#ff2ab8','#c8c8d0','#7affef','#ffa8a8'];
 
 /* ---------- estado ---------- */
-const S={buf:null,audioBlob:null,audioName:'',start:0,len:30,bpm:0,phase:0,takes:[],seed:1,cut:'4',tr:'mezcla',dur:0.35,pulse:true,text:'',tpos:'arriba',q:'720',over:{}};
+const S={buf:null,audioBlob:null,audioName:'',start:0,len:30,bpm:0,phase:0,takes:[],seed:1,cut:'4',tr:'corte',dur:0.35,pulse:false,text:'',tpos:'arriba',q:'720',over:{}};
 let AC=null;
 function getCtx(){if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)();}if(AC.state!=='running')AC.resume();return AC;}
 const takeById=id=>S.takes.find(t=>t.id===id);
@@ -239,7 +241,7 @@ const DB={db:null,
  del(k){if(!this.db)return Promise.resolve();return new Promise(r=>{try{const q=this.tx('readwrite').delete(k);q.onsuccess=q.onerror=()=>r();}catch(e){r()}});},
  clear(){if(!this.db)return Promise.resolve();return new Promise(r=>{const q=this.tx('readwrite').clear();q.onsuccess=q.onerror=()=>r();});}
 };
-function save(){clearTimeout(save.k);save.k=setTimeout(()=>{const p={audioName:S.audioName,start:S.start,len:S.len,bpm:S.bpm,phase:S.phase,seed:S.seed,cut:S.cut,tr:S.tr,dur:S.dur,pulse:S.pulse,text:S.text,tpos:S.tpos,q:S.q,over:S.over,takes:S.takes.map(t=>({id:t.id,offset:t.offset,star:t.star,mirror:t.mirror,dur:t.dur}))};DB.put('proj',p);},300);}
+function save(){clearTimeout(save.k);save.k=setTimeout(()=>{const p={audioName:S.audioName,start:S.start,len:S.len,bpm:S.bpm,phase:S.phase,seed:S.seed,cut:S.cut,tr:S.tr,dur:S.dur,pulse2:S.pulse,text:S.text,tpos:S.tpos,q:S.q,over:S.over,takes:S.takes.map(t=>({id:t.id,offset:t.offset,star:t.star,mirror:t.mirror,dur:t.dur}))};DB.put('proj',p);},300);}
 
 /* ---------- pestañas ---------- */
 let tab=1;
@@ -415,7 +417,7 @@ function buildPlan(){
  for(let i=0;i<bounds.length-1;i++){
   let take;if(S.over[i]&&takeById(S.over[i]))take=S.over[i];
   else{const cands=ids.length>1?ids.filter(id=>id!==prev):ids;take=wpick(r,cands.map(id=>[id,takeById(id).star?3:1]));}
-  let st=S.tr;if(st==='mezcla'){st=wpick(r,[['corte',3],['flash',2],['zoom',2],['glitch',1.5],['fundido',1],['deslizar',1]]);if(st===prevSt&&st!=='corte')st='corte';}
+  let st='corte';/* solo cortes limpios */
   if(i===0)st='corte';
   segs.push({start:bounds[i],end:bounds[i+1],take,style:st});prev=take;prevSt=st;}
  // juntar seguidos con la misma toma
@@ -542,7 +544,7 @@ $('#bNuevo').onclick=async()=>{if(!confirm('¿Empezar un proyecto nuevo? Se borr
 (async()=>{
  await DB.open();const p=await DB.get('proj');const a=await DB.get('audio');
  renderTakes();syncUI();
- if(p&&a){Object.assign(S,{start:p.start,len:p.len,bpm:p.bpm,phase:p.phase,seed:p.seed||1,cut:p.cut||'4',tr:p.tr||'mezcla',dur:p.dur||.35,pulse:p.pulse!==false,text:p.text||'',tpos:p.tpos||'arriba',q:p.q||'720',over:p.over||{}});
+ if(p&&a){Object.assign(S,{start:p.start,len:p.len,bpm:p.bpm,phase:p.phase,seed:p.seed||1,cut:p.cut||'4',tr:'corte',dur:p.dur||.35,pulse:p.pulse2===true,text:p.text||'',tpos:p.tpos||'arriba',q:p.q||'720',over:p.over||{}});
   await loadAudio(a,p.audioName||'canción',false);clampSel();showSel();showBpm();
   for(const m of p.takes||[]){const b=await DB.get('take:'+m.id);if(!b)continue;S.takes.push({id:m.id,blob:b,url:URL.createObjectURL(b),offset:m.offset||0,star:!!m.star,mirror:!!m.mirror,dur:m.dur||0,thumb:''});}
   for(const tk of S.takes)await probeTake(tk);
