@@ -406,36 +406,42 @@ $('#bGo3').onclick=()=>{if(!S.takes.length){toast('Graba al menos una toma.');re
 let PLAN=null;
 const CENTER={fundido:1,zoom:1,deslizar:1};
 function wpick(r,items){let s=0;for(const it of items)s+=it[1];let x=r()*s;for(const it of items){x-=it[1];if(x<=0)return it[0];}return items[0][0];}
+/* cada toma solo vale para los segundos de canción que grabó */
+function cover(tk){return {a:Math.max(0,-tk.offset),b:Math.min(S.len,(tk.dur||1e4)-tk.offset-0.06)};}
+function outLen(){if(!S.takes.length)return S.len;return clamp(Math.max(...S.takes.map(t=>cover(t).b)),0.5,S.len);}
+function takesFor(a,b){return S.takes.filter(t=>{const c=cover(t);return c.a<=a+0.02&&c.b>=b-0.02;}).map(t=>t.id);}
+function cutBounds(L){
+ const r=mulberry32(S.seed*9973+7),beat=60/(S.bpm||120),bounds=[0];
+ let pos=S.phase,first=true;
+ while(true){const nb=S.cut==='var'?wpick(r,[[2,2],[4,4],[8,2],[1,.6]]):+S.cut;pos+=nb*beat;if(first&&pos<beat*0.75){first=false;continue;}first=false;
+  if(pos>=L-beat*0.9)break;if(pos-bounds[bounds.length-1]>=beat*0.75)bounds.push(pos);}
+ bounds.push(L);
+ // si ningún vídeo tapa un trozo entero, se corta también donde empieza o acaba una toma
+ const B0=bounds.slice();for(let j=0;j<B0.length-1;j++){const x=B0[j],y=B0[j+1];if(takesFor(x,y).length)continue;
+  for(const tk of S.takes){const c=cover(tk);for(const e of [c.a,c.b])if(e>x+0.05&&e<y-0.05)bounds.push(e);}}
+ bounds.sort((x,y)=>x-y);return {bounds:bounds.filter((x,j)=>j===0||x-bounds[j-1]>0.05),r};}
 function buildPlan(){
  if(!S.takes.length){PLAN=null;return;}
- const r=mulberry32(S.seed*9973+7),beat=60/(S.bpm||120),bounds=[0];
- let pos=S.phase;if(pos<0.05)pos+=0;let first=true;
- while(true){const nb=S.cut==='var'?wpick(r,[[2,2],[4,4],[8,2],[1,.6]]):+S.cut;pos+=nb*beat;if(first&&pos<beat*0.75){first=false;continue;}first=false;
-  if(pos>=S.len-beat*0.9)break;if(pos-bounds[bounds.length-1]>=beat*0.75)bounds.push(pos);}
- bounds.push(S.len);
- const ids=S.takes.map(t=>t.id),segs=[];let prev=null,prevSt=null;
- for(let i=0;i<bounds.length-1;i++){
-  let take;if(S.over[i]&&takeById(S.over[i]))take=S.over[i];
-  else{const cands=ids.length>1?ids.filter(id=>id!==prev):ids;take=wpick(r,cands.map(id=>[id,takeById(id).star?3:1]));}
-  let st='corte';/* solo cortes limpios */
-  if(i===0)st='corte';
-  segs.push({start:bounds[i],end:bounds[i+1],take,style:st});prev=take;prevSt=st;}
+ const L=outLen(),{bounds,r}=cutBounds(L);
+ const segs=[];let prev=null;
+ for(let i=0;i<bounds.length-1;i++){const a=bounds[i],b=bounds[i+1];
+  let cands=takesFor(a,b);
+  if(!cands.length){/* ninguna toma tapa el trozo entero: la que más tape */let best=null,bo=-1;for(const tk of S.takes){const c=cover(tk),o=Math.min(b,c.b)-Math.max(a,c.a);if(o>bo){bo=o;best=tk.id;}}cands=[best];}
+  let take;if(S.over[i]&&cands.includes(S.over[i]))take=S.over[i];
+  else{const c2=cands.length>1?cands.filter(id=>id!==prev):cands;take=wpick(r,c2.map(id=>[id,takeById(id).star?3:1]));}
+  segs.push({start:a,end:b,take,style:'corte'});prev=take;}
  // juntar seguidos con la misma toma
  const m=[];for(const s of segs){const l=m[m.length-1];if(l&&l.take===s.take){l.end=s.end;}else m.push(s);}
- PLAN={segs:m,raw:segs.length};drawTL();}
+ PLAN={segs:m,raw:segs.length,len:L};drawTL();}
 function drawTL(){const tl=$('#tl');tl.innerHTML='';if(!PLAN)return;
  // índice de cada trozo para cambios a mano (sobre los trozos sin juntar)
  PLAN.segs.forEach((s,i)=>{const d=document.createElement('div');const ix=takeIdx(s.take);d.style.flex=(s.end-s.start)+' 0 0';d.style.background=COLORS[ix%COLORS.length];d.textContent=ix+1;
-  d.onclick=()=>{if(E.rec)return;const ids=S.takes.map(t=>t.id);let nx=ids[(ix+1)%ids.length];
+  d.onclick=()=>{if(E.rec)return;const ids=takesFor(s.start,s.end);if(ids.length<2){toast('Aquí solo hay una toma con imagen');return;}let nx=ids[(ids.indexOf(s.take)+1)%ids.length];
    // aplicar a todos los trozos originales que caen dentro
    const beat=60/(S.bpm||120);rawIndexes(s).forEach(k=>S.over[k]=nx);save();buildPlan();if(!E.on)renderStill();};
   tl.appendChild(d);});}
-function rawIndexes(seg){/* reconstruye los índices sin juntar que tapa este bloque */
- const saveOver=S.over;S.over={};const r=mulberry32(S.seed*9973+7);S.over=saveOver;
- // recalculamos los límites igual que en buildPlan
- const beat=60/(S.bpm||120),bounds=[0];let pos=S.phase,first=true;const r2=mulberry32(S.seed*9973+7);
- while(true){const nb=S.cut==='var'?wpick(r2,[[2,2],[4,4],[8,2],[1,.6]]):+S.cut;pos+=nb*beat;if(first&&pos<beat*0.75){first=false;continue;}first=false;if(pos>=S.len-beat*0.9)break;if(pos-bounds[bounds.length-1]>=beat*0.75)bounds.push(pos);}
- bounds.push(S.len);const out=[];for(let i=0;i<bounds.length-1;i++){const mid=(bounds[i]+bounds[i+1])/2;if(mid>=seg.start&&mid<seg.end)out.push(i);}return out;}
+function rawIndexes(seg){/* índices sin juntar que tapa este bloque */
+ const {bounds}=cutBounds(outLen());const out=[];for(let i=0;i<bounds.length-1;i++){const mid=(bounds[i]+bounds[i+1])/2;if(mid>=seg.start&&mid<seg.end)out.push(i);}return out;}
 
 /* ---------- motor de reproducción y render ---------- */
 const E={on:false,canvas:null,plan:null,t0:0,lat:0,src:null,raf:0,vids:{},single:null,rec:null,onEnd:null,onTime:null};
@@ -451,9 +457,9 @@ async function engineStart(canvas,plan,opts={}){
  const src=ctx.createBufferSource();src.buffer=S.buf;src.connect(ctx.destination);if(opts.dest)src.connect(opts.dest);
  if(opts.beforeStart)await opts.beforeStart();
  const lead=0.15;E.t0=ctx.currentTime+lead;E.lat=opts.dest?0:((ctx.outputLatency||0)+(ctx.baseLatency||0));
- src.start(E.t0,S.start,S.len);E.src=src;E.on=true;E.rec=opts.rec||null;
- const loop=()=>{if(!E.on)return;const t=getCtx().currentTime-E.t0-E.lat;syncVids(t);render(E.canvas,E.plan,clamp(t,0,S.len));if(E.rec){E.frames++;if(E.vtrack&&E.vtrack.readyState==='live')E.vtrack.requestFrame();}if(E.onTime)E.onTime(t);
-  if(t>=S.len+0.05){engineStop(true);return;}E.raf=requestAnimationFrame(loop);};
+ E.len=plan.len||S.len;src.start(E.t0,S.start,E.len);E.src=src;E.on=true;E.rec=opts.rec||null;
+ const loop=()=>{if(!E.on)return;const t=getCtx().currentTime-E.t0-E.lat;syncVids(t);render(E.canvas,E.plan,clamp(t,0,E.len));if(E.rec){E.frames++;if(E.vtrack&&E.vtrack.readyState==='live')E.vtrack.requestFrame();}if(E.onTime)E.onTime(t);
+  if(t>=E.len+0.05){engineStop(true);return;}E.raf=requestAnimationFrame(loop);};
  E.raf=requestAnimationFrame(loop);}
 function engineStop(ended){if(!E.on&&!ended)return;E.on=false;cancelAnimationFrame(E.raf);if(E.src){try{E.src.stop()}catch(e){}E.src=null;}
  Object.values(E.vids).forEach(v=>{try{v.pause()}catch(e){}});const cb=E.onEnd;E.onEnd=null;E.single=null;if(cb)cb(!!ended);}
@@ -507,7 +513,7 @@ $('#rDur').oninput=e=>{S.dur=+e.target.value;$('#durTxt').textContent=S.dur.toFi
 $('#cPulse').onchange=e=>{S.pulse=e.target.checked;save();};
 $('#iText').oninput=e=>{S.text=e.target.value;save();if(!E.on)renderStill();};
 $('#bShuf').onclick=()=>{S.seed=(S.seed*7+13)%100000;S.over={};buildPlan();if(!E.on)renderStill();};
-function onTime(t){$('#pT').textContent=fmtS(clamp(t,0,S.len))+' / '+fmtS(S.len);$('#tlhead').style.left=clamp(t/S.len,0,1)*100+'%';}
+function onTime(t){const L=PLAN&&PLAN.len||S.len;$('#pT').textContent=fmtS(clamp(t,0,L))+' / '+fmtS(L);$('#tlhead').style.left=clamp(t/L,0,1)*100+'%';}
 $('#bPlay').onclick=async()=>{if(E.rec)return;if(E.on){engineStop();return;}buildPlan();setViewSize(540);$('#bPlay').textContent='■ Parar';
  await engineStart($('#view'),PLAN,{onTime,onEnd:()=>{$('#bPlay').textContent='▶ Ver';onTime(0);}});};
 
@@ -524,7 +530,7 @@ $('#bExp').onclick=async()=>{
  let wake=null;try{wake=await navigator.wakeLock.request('screen');}catch(e){}
  const done=new Promise(r=>mr.onstop=r);
  await engineStart(c,PLAN,{dest,rec:true,beforeStart:async()=>{const st=once(mr,'start',3000);mr.start(1000);await st;},
-  onTime:t=>{onTime(t);$('#expProg').style.width=clamp(t/S.len*100,0,100)+'%';$('#expTxt').textContent=Math.round(clamp(t/S.len,0,1)*100)+' %';},
+  onTime:t=>{onTime(t);const L=PLAN.len||S.len;$('#expProg').style.width=clamp(t/L*100,0,100)+'%';$('#expTxt').textContent=Math.round(clamp(t/L,0,1)*100)+' %';},
   onEnd:ended=>{setTimeout(()=>{try{mr.stop()}catch(e){}},ended?250:0);}});
  await done;try{wake&&wake.release();}catch(e){}
  $('#expMsg').classList.add('hide');$('#bExp').disabled=false;$('#bPlay').disabled=false;E.rec=null;setViewSize(540);renderStill();
